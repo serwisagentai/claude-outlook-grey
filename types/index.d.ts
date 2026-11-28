@@ -12,6 +12,6 @@ export type Detail = 'ctx' | 'limits' | 'cost'
 
 declare module 'claude-code' {
   interface PluginState {
-    'outlook-grey': { meter: Meter | null; detail: Detail; prompts: number }
+    'outlook-grey': { meter: Meter | null; detail: Detail; prompts: number; warned: string[] }
   }
 }

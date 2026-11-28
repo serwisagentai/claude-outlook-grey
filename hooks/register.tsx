@@ -3,9 +3,25 @@ import type { Register, SessionContextUsage, SessionCost, SessionRateLimit, Them
 
 import type { Detail, Meter } from '../types'
 import { makeColors } from './make-colors.js'
+import {
+  alerts,
+  bar,
+  forecast,
+  isReset,
+  k,
+  level,
+  LIMIT_NAMES,
+  msLeft,
+  pct,
+  SHORT_NAMES,
+  short,
+  shownPercent,
+  span,
+} from './meters.js'
+import type { Level } from './meters.js'
 
 // --- Kolory ---------------------------------------------------------------
-const CHAT_BG = '#333333' // obszar czatu (o odcień ciemniej niż #3a3a3a)
+export const CHAT_BG = '#333333' // obszar czatu (o odcień ciemniej niż #3a3a3a)
 const CARD_BG = '#383838' // blok odpowiedzi – lekko odcięty od tła
 const CARD_BORDER = '#4a4a4a' // kreska oddzielająca sekcje
 const HEADING = '#6cb4f5' // nagłówki – jasny niebieski Outlooka, czytelny na szarym
@@ -13,7 +29,11 @@ const HEADING = '#6cb4f5' // nagłówki – jasny niebieski Outlooka, czytelny n
 export const { theme, problems } = makeColors({
   label: 'Outlook grey',
   only: 'dark',
-  roles: { accent: '#0f6cbd', danger: '#d13438', success: '#4caf50', warning: '#d89b28', pro: '#8e6fd0' },
+  roles: {
+    // Przyciski wypełnione dokładnie niebieskim Outlooka – na nim biały napis ma kontrast 5,4:1.
+    // Tekst w kolorze akcentu generator i tak rozjaśnia (stop 300), więc jest czytelny na szarym.
+    accent: { seed: '#0f6cbd', stops: { 450: '#0f6cbd' }, fillShade: 450 },
+    danger: '#d13438', success: '#4caf50', warning: '#d89b28', pro: '#8e6fd0' },
   dark: {
     gray: {
       anchors: {
@@ -28,6 +48,16 @@ export const { theme, problems } = makeColors({
     },
   },
 })
+
+// Kolory liczników biorę z gotowego motywu, żeby ostrzeżenia wyglądały wszędzie tak samo.
+// W trybie ciemnym tekst akcentu, ostrzeżeń i błędów to stop 300 każdej roli.
+const DARK = theme.inputs.dark ?? {}
+export const LEVEL_COLOR: Record<Level, string> = {
+  ok: DARK['role-accent-300'] ?? HEADING,
+  warn: DARK['role-warning-300'] ?? '#f0b43c',
+  alert: DARK['role-danger-300'] ?? '#ff6b6b',
+}
+const levelColor = (p: number) => LEVEL_COLOR[level(p)]
 
 export const LOOK: ThemeSetArgs = {
   colors: theme,
@@ -61,6 +91,7 @@ const PANE = 'outlook-grey-meters'
 const meter = atom({ plugin: 'outlook-grey', key: 'meter' } as const, null)
 const detail = atom({ plugin: 'outlook-grey', key: 'detail' } as const, 'ctx' as Detail)
 const prompts = atom({ plugin: 'outlook-grey', key: 'prompts' } as const, 0)
+const warned = atom({ plugin: 'outlook-grey', key: 'warned' } as const, [] as string[])
 
 const toMeter = (context: SessionContextUsage, rateLimits: SessionRateLimit[], startedAt: number, cost?: SessionCost): Meter => ({
   ctxPercent: context.percent ?? null,
@@ -72,29 +103,8 @@ const toMeter = (context: SessionContextUsage, rateLimits: SessionRateLimit[], s
   limits: rateLimits.map(l => ({ kind: l.kind, percentUsed: l.percentUsed, resetsAt: l.resetsAt ?? null })),
 })
 
-const LIMIT_NAMES: Record<string, string> = { five_hour: '5 h', seven_day: '7 dni', spend_limit: 'budżet' }
-const LIMIT_SPAN_MS: Record<string, number> = { five_hour: 5 * 3_600_000, seven_day: 7 * 24 * 3_600_000 }
-const SHORT_NAMES: Record<string, string> = { five_hour: '5h', seven_day: '7d', spend_limit: 'budżet' }
-const short = (ms: number) => {
-  const h = Math.floor(ms / 3_600_000)
-  const m = Math.floor((ms % 3_600_000) / 60_000)
-  return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h > 0 ? `${h}h ${String(m).padStart(2, '0')}min` : `${m}min`
-}
 const TITLES: Record<Detail, string> = { ctx: 'Kontekst', limits: 'Limity planu', cost: 'Koszt sesji' }
 
-const levelColor = (p: number) => (p >= 85 ? '#ff6b6b' : p >= 60 ? '#f0b43c' : '#6cb4f5')
-const k = (n: number) =>
-  n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n)
-const span = (ms: number) => {
-  const h = Math.floor(ms / 3_600_000)
-  const m = Math.floor((ms % 3_600_000) / 60_000)
-  return h >= 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${h} h ${m} min`
-}
-const left = (iso: string | null, now: number) => {
-  if (iso === null) return null
-  const ms = Date.parse(iso) - now
-  return ms > 0 ? ms : null
-}
 const clock = (iso: string) => {
   const d = new Date(iso)
   const p = (n: number) => String(n).padStart(2, '0')
@@ -103,6 +113,8 @@ const clock = (iso: string) => {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    // Każdy problem z kolorami trafia do logu; ten, przez który Desktop nie maluje motywu, także do powiadomienia.
+    for (const line of problems) $.ui.log(`outlook-grey: ${line}`)
     const unpainted = problems.find(line => line.startsWith("Desktop won't paint"))
     if (unpainted !== undefined) $.ui.toast(unpainted)
 
@@ -125,14 +137,26 @@ export const register: Register = on => {
     return { text: 'Otwarto okno liczników.' }
   })
 
+  // Licznik wiadomości nie może zatrzymać wysłania wiadomości, gdy coś pójdzie nie tak.
   on('prompt.submit', async ($, e, next) => {
-    await update($, prompts, n => n + 1)
+    try {
+      await update($, prompts, n => n + 1)
+    } catch (error) {
+      $.ui.log(`outlook-grey: ${String(error)}`)
+    }
     return next(e)
   })
 
   on('session.measure', async ($, e, next) => {
     const u = await $.session.usage()
-    await update($, meter, () => toMeter(e.context, e.rateLimits, u.startedAt, u.cost))
+    const m = toMeter(e.context, e.rateLimits, u.startedAt, u.cost)
+    await update($, meter, () => m)
+
+    // Jednorazowe ostrzeżenie, gdy kontekst albo limit przekroczy 85%.
+    const now = await $.clock.now()
+    const { due, warned: kept } = alerts(m, await read($, warned), now)
+    for (const d of due) $.ui.toast(`${d.what}: ${d.percent}% – zbliżasz się do końca.`)
+    await update($, warned, () => kept)
     return next(e)
   })
 
@@ -152,30 +176,28 @@ export const register: Register = on => {
       <Box flexDirection="row" columnGap="md" flexWrap="wrap">
         {m.ctxPercent !== null && (
           <Box key="ctx" flexDirection="row" columnGap="xs">
-            <Text color={levelColor(m.ctxPercent)}>●</Text>
+            <Text color={levelColor(m.ctxPercent)}>{bar(m.ctxPercent)}</Text>
             <Button
               plain
-              label={`kontekst ${m.ctxPercent}%${m.ctxTokens !== null ? ` · ${k(m.ctxTokens)}/${k(m.ctxWindow)}` : ''}`}
+              label={`kontekst ${pct(m.ctxPercent)}%${m.ctxTokens !== null ? ` · ${k(m.ctxTokens)}/${k(m.ctxWindow)}` : ''}`}
               onPress={show('ctx')}
             />
           </Box>
         )}
         {m.limits.map(l => {
-          const ms = left(l.resetsAt, now)
+          const p = shownPercent(l, now)
+          const ms = msLeft(l.resetsAt, now)
+          const tail = isReset(l.resetsAt, now) ? ' · zresetowany' : ms !== null ? ` · reset ${short(ms)}` : ''
           return (
             <Box key={l.kind} flexDirection="row" columnGap="xs">
-              <Text color={levelColor(l.percentUsed)}>●</Text>
-              <Button
-                plain
-                label={`limit ${SHORT_NAMES[l.kind] ?? l.kind}: ${l.percentUsed}%${ms !== null ? ` · reset ${short(ms)}` : ''}`}
-                onPress={show('limits')}
-              />
+              <Text color={levelColor(p)}>{bar(p)}</Text>
+              <Button plain label={`limit ${SHORT_NAMES[l.kind] ?? l.kind}: ${p}%${tail}`} onPress={show('limits')} />
             </Box>
           )
         })}
         {m.usd !== null && (
           <Box key="cost" flexDirection="row" columnGap="xs">
-            <Text dimColor>●</Text>
+            <Text dimColor>$</Text>
             <Button plain label={`koszt ≈ $${m.usd.toFixed(2)}`} onPress={show('cost')} />
           </Box>
         )}
@@ -213,7 +235,7 @@ export const register: Register = on => {
       const cats = (b?.categories ?? []).filter(c => c.tokens > 0).sort((x, y) => y.tokens - x.tokens)
       body = (
         <Box flexDirection="column" rowGap="xs">
-          {row('Zajęte', m.ctxPercent !== null ? `${m.ctxPercent}%` : '—', m.ctxPercent !== null ? levelColor(m.ctxPercent) : undefined)}
+          {row('Zajęte', m.ctxPercent !== null ? `${bar(m.ctxPercent, 10)} ${pct(m.ctxPercent)}%` : '—', m.ctxPercent !== null ? levelColor(m.ctxPercent) : undefined)}
           {row('Tokeny', m.ctxTokens !== null ? `${m.ctxTokens.toLocaleString('pl-PL')} z ${m.ctxWindow.toLocaleString('pl-PL')}` : '—')}
           {b?.autoCompactThreshold !== undefined && row('Auto-kompresja przy', `${b.autoCompactThreshold.toLocaleString('pl-PL')} tokenów`)}
           {b !== undefined && row('Auto-kompresja', b.isAutoCompactEnabled ? 'włączona' : 'wyłączona')}
@@ -227,20 +249,21 @@ export const register: Register = on => {
         <Box flexDirection="column" rowGap="sm">
           {m.limits.length === 0 && <Text dimColor>Brak odczytu limitów (pojawia się tylko na abonamencie, po pierwszej odpowiedzi).</Text>}
           {m.limits.map(l => {
-            const ms = left(l.resetsAt, now)
-            const total = LIMIT_SPAN_MS[l.kind]
-            const elapsed = ms !== null && total !== undefined ? total - ms : null
-            const pace = elapsed !== null && elapsed > 0 ? Math.round((l.percentUsed / elapsed) * total!) : null
+            const p = shownPercent(l, now)
+            const reset = isReset(l.resetsAt, now)
+            const ms = msLeft(l.resetsAt, now)
+            const pace = reset ? null : forecast(l.kind, l.percentUsed, ms)
             return (
               <Box key={l.kind} flexDirection="column">
                 <Text weight="semibold">Limit {LIMIT_NAMES[l.kind] ?? l.kind}</Text>
-                {row('Wykorzystane', `${l.percentUsed}%`, levelColor(l.percentUsed))}
-                {l.resetsAt !== null && row('Reset', `${clock(l.resetsAt)}${ms !== null ? ` (za ${span(ms)})` : ''}`)}
+                {row('Wykorzystane', `${bar(p, 10)} ${p}%`, levelColor(p))}
+                {reset && row('Reset', 'okno już się zresetowało – nowy odczyt po następnej odpowiedzi')}
+                {!reset && l.resetsAt !== null && row('Reset', `${clock(l.resetsAt)}${ms !== null ? ` (za ${span(ms)})` : ''}`)}
                 {pace !== null && row('Prognoza na koniec okna', `${pace}%${pace > 100 ? ' – w tym tempie zabraknie' : ''}`, levelColor(pace))}
               </Box>
             )
           })}
-          <Text dimColor>Prognoza zakłada, że tempo pracy się nie zmieni.</Text>
+          <Text dimColor>Prognoza zakłada, że tempo pracy się nie zmieni, i pojawia się dopiero po upływie części okna.</Text>
         </Box>
       )
     } else {
@@ -252,7 +275,7 @@ export const register: Register = on => {
           {m.usd !== null && row('Średnio na godzinę', `$${(m.usd / hours).toFixed(2)}`)}
           {m.usd !== null && n > 0 && row('Średnio na wiadomość', `$${(m.usd / n).toFixed(2)} (${n} wiad.)`)}
           {row('Czas sesji', span(now - m.startedAt))}
-          {m.hasUnknownPrice && <Text color="#f0b43c">Część zapytań wyceniona według innego modelu.</Text>}
+          {m.hasUnknownPrice && <Text color={LEVEL_COLOR.warn}>Część zapytań wyceniona według innego modelu.</Text>}
           <Text dimColor>To szacunek po cenach katalogowych, nie faktura. Na abonamencie praca w ramach planu nie jest dodatkowo płatna.</Text>
         </Box>
       )
