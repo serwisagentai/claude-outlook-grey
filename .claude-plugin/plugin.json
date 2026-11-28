@@ -1,0 +1,7 @@
+{
+  "name": "outlook-grey",
+  "version": "0.3.0",
+  "description": "Ciemnoszary motyw w stylu Outlooka + pasek licznikow (kontekst, koszt, limity)",
+  "types": "./types/index.d.ts",
+  "license": "MIT"
+}

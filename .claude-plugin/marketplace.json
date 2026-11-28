@@ -1,0 +1,5 @@
+{
+  "name": "outlook-grey",
+  "owner": { "name": "outlook-grey" },
+  "plugins": [{ "name": "outlook-grey", "source": "./", "description": "Ciemnoszary motyw w stylu Outlooka + liczniki kontekstu, limitow i kosztu" }]
+}

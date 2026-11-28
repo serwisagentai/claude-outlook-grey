@@ -1,0 +1,6 @@
+# Typy generowane lokalnie przez Claude Code (zawieraja liste podlaczonych uslug) - nie publikowac
+.claude-plugin/types/
+node_modules/
+*.log
+.env
+.env.*
