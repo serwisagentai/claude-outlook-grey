@@ -103,7 +103,10 @@ const toMeter = (context: SessionContextUsage, rateLimits: SessionRateLimit[], s
   limits: rateLimits.map(l => ({ kind: l.kind, percentUsed: l.percentUsed, resetsAt: l.resetsAt ?? null })),
 })
 
-const TITLES: Record<Detail, string> = { ctx: 'Kontekst', limits: 'Limity planu', cost: 'Koszt sesji' }
+// Średni koszt na godzinę liczony z kilku minut sesji jest mylący (np. $12/h po pierwszej wiadomości).
+const HOURLY_AFTER_MS = 15 * 60_000
+
+const TITLES: Record<Detail, string> ={ ctx: 'Kontekst', limits: 'Limity planu', cost: 'Koszt sesji' }
 
 const clock = (iso: string) => {
   const d = new Date(iso)
@@ -216,7 +219,16 @@ export const register: Register = on => {
     const tabs = (
       <Box flexDirection="row" columnGap="md" paddingBottom="md">
         {(['ctx', 'limits', 'cost'] as const).map(t => (
-          <Button key={t} label={TITLES[t]} variant={t === d ? 'primary' : 'secondary'} onPress={() => update($, detail, () => t)} />
+          <Button
+            key={t}
+            label={TITLES[t]}
+            variant={t === d ? 'primary' : 'secondary'}
+            onPress={async () => {
+              await update($, detail, () => t)
+              // Ponowne otwarcie tego samego okna tylko zmienia jego tytuł.
+              await $.ui.open({ id: PANE, title: `Liczniki – ${TITLES[t]}` })
+            }}
+          />
         ))}
       </Box>
     )
@@ -268,12 +280,18 @@ export const register: Register = on => {
         </Box>
       )
     } else {
-      const hours = Math.max((now - m.startedAt) / 3_600_000, 1 / 60)
+      const elapsed = now - m.startedAt
       const n = await read($, prompts)
       body = (
         <Box flexDirection="column" rowGap="xs">
           {row('Koszt sesji', m.usd !== null ? `$${m.usd.toFixed(2)}` : '—')}
-          {m.usd !== null && row('Średnio na godzinę', `$${(m.usd / hours).toFixed(2)}`)}
+          {m.usd !== null &&
+            row(
+              'Średnio na godzinę',
+              elapsed >= HOURLY_AFTER_MS
+                ? `$${(m.usd / (elapsed / 3_600_000)).toFixed(2)}`
+                : `pojawi się po ${HOURLY_AFTER_MS / 60_000} min sesji`,
+            )}
           {m.usd !== null && n > 0 && row('Średnio na wiadomość', `$${(m.usd / n).toFixed(2)} (${n} wiad.)`)}
           {row('Czas sesji', span(now - m.startedAt))}
           {m.hasUnknownPrice && <Text color={LEVEL_COLOR.warn}>Część zapytań wyceniona według innego modelu.</Text>}

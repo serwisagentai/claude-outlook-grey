@@ -9,7 +9,7 @@ Mod (motyw) do aplikacji Claude (zakładka Code, desktop i telefon) w kolorystyc
 - **Liczniki nad polem wpisywania:** kontekst, limit 5h, limit 7d, koszt (szacunek), każdy z paskiem postępu (np. `▰▰▰▱▱ 62%`). Kolor paska: niebieski < 60%, żółty od 60%, czerwony od 85% – te same kolory co w motywie.
 - **Jednorazowe powiadomienie**, gdy kontekst lub limit przekroczy 85%. Po kompresji kontekstu albo w nowym oknie limitu ostrzega od nowa.
 - **Po resecie limitu** licznik od razu pokazuje 0% („zresetowany”), zamiast starej wartości.
-- **Okno szczegółów** po kliknięciu licznika lub poleceniem `/liczniki`: składniki kontekstu, reset i prognoza limitów, koszt na godzinę i na wiadomość. Prognoza pojawia się dopiero po upływie 15% okna, żeby nie straszyć wynikami typu „600%” tuż po resecie.
+- **Okno szczegółów** po kliknięciu licznika lub poleceniem `/liczniki`: składniki kontekstu, reset i prognoza limitów, koszt na godzinę (po 15 min sesji) i na wiadomość. Prognoza pojawia się dopiero po upływie 15% okna, żeby nie straszyć wynikami typu „600%” tuż po resecie.
 
 ## Instalacja
 ```
