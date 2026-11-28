@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { Register, SessionContextUsage, SessionCost, SessionRateLimit, ThemeSetArgs } from 'claude-code'
+import type { Hook, Register, SessionContextUsage, SessionCost, SessionRateLimit, ThemeSetArgs } from 'claude-code'
 
 import type { Detail, Meter } from '../types'
 import { makeColors } from './make-colors.js'
@@ -114,6 +114,18 @@ const clock = (iso: string) => {
   return `${p(d.getDate())}.${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
+// Odczyt liczników wprost z sesji – także gdy mod załadował się w trakcie sesji
+// i nie było jeszcze startu ani pomiaru.
+const usageMeter = async ($: Parameters<Hook<'session.start'>>[0]) => {
+  try {
+    const u = await $.session.usage()
+    return toMeter(u.context, u.rateLimits, u.startedAt, u.cost)
+  } catch (error) {
+    $.ui.log(`outlook-grey: ${String(error)}`)
+    return null
+  }
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     // Pozostałe linie z `problems` to drobne uwagi o kontraście – motyw i tak się maluje,
@@ -130,9 +142,13 @@ export const register: Register = on => {
       await $.theme.set({ colors: theme, backdrop: { color: CHAT_BG } })
     }
 
-    await $.command.register({ name: 'liczniki', description: 'Okno ze szczegółami kontekstu, limitów i kosztu' })
-    const u = await $.session.usage()
-    await update($, meter, () => toMeter(u.context, u.rateLimits, u.startedAt, u.cost))
+    try {
+      await $.command.register({ name: 'liczniki', description: 'Okno ze szczegółami kontekstu, limitów i kosztu' })
+    } catch (error) {
+      $.ui.log(`outlook-grey: ${String(error)}`)
+    }
+    const m = await usageMeter($)
+    if (m !== null) await update($, meter, () => m)
     return next(e)
   })
 
@@ -166,8 +182,9 @@ export const register: Register = on => {
 
   // Wiersz liczników nad polem wpisywania; każdy licznik to przycisk.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const m = await read($, meter)
-    if (e.props.hasSurvey || m === null) return next(e)
+    if (e.props.hasSurvey) return next(e)
+    const m = (await read($, meter)) ?? (await usageMeter($))
+    if (m === null) return next(e)
 
     const { Box, Button, Text } = $.ui.resolve(e)
     const now = await $.clock.now()
@@ -212,7 +229,7 @@ export const register: Register = on => {
   // Okno szczegółów.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Text } = $.ui.resolve(e)
-    const m = await read($, meter)
+    const m = (await read($, meter)) ?? (await usageMeter($))
     const d = await read($, detail)
     const now = await $.clock.now()
 
