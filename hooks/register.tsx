@@ -113,8 +113,9 @@ const clock = (iso: string) => {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
-    // Każdy problem z kolorami trafia do logu; ten, przez który Desktop nie maluje motywu, także do powiadomienia.
-    for (const line of problems) $.ui.log(`outlook-grey: ${line}`)
+    // Pozostałe linie z `problems` to drobne uwagi o kontraście – motyw i tak się maluje,
+    // więc nie pokazujemy ich (w aplikacji log trafia do rozmowy). Powiadomienie tylko,
+    // gdy Desktop odrzuciłby cały motyw.
     const unpainted = problems.find(line => line.startsWith("Desktop won't paint"))
     if (unpainted !== undefined) $.ui.toast(unpainted)
 
